@@ -131,6 +131,9 @@ its uncertain/failed state; it never silently retries it. Create a recovery scop
 only after reconciling which exact authorized references still need action.
 
 For Gmail moves from Inbox or a custom label, Doot requires native IMAP MOVE.
+Gmail Inbox archiving also uses native MOVE to the discovered All Mail folder,
+with the same verification below; a label-removal acknowledgement alone is not
+reported as successful Inbox removal.
 Before recording success it verifies source absence, destination UID validity and
 stable message identity, and the expected read/unread state without reading a
 body. Successful per-message receipts include `source_absence_verified`,

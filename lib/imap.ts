@@ -1100,12 +1100,52 @@ export async function applyMailboxAction(
         // source membership before claiming a write as completed; never fetch bodies.
         const sourceMetadata = await client.fetchAll(
           accountItems.map((item) => Number(item.uid)),
-          { uid: true, ...(provider === "gmail" && action === "move" ? { flags: true } : {}) },
+          {
+            uid: true,
+            ...(provider === "gmail" && (action === "move" || action === "archive") ? { flags: true } : {}),
+          },
           { uid: true },
         );
         const found = new Set(sourceMetadata.map((item) => String(item.uid)));
         if (accountItems.some((item) => !found.has(item.uid)))
           throw new Error("A proposed message is no longer in its source folder; recreate the proposal");
+        const verifiedGmailMove = async (item: (typeof items)[number], destinationFolder: string) => {
+          if (!client.capabilities.has("MOVE"))
+            throw new Error("Verified Gmail filing requires native MOVE; no copy/delete fallback was attempted");
+          const before = sourceMetadata.find((message) => String(message.uid) === item.uid);
+          if (!(before?.flags instanceof Set) || !before.emailId)
+            throw new Error("Cannot verify Gmail move without source identity and flags");
+          const moved = await client.messageMove(Number(item.uid), destinationFolder, { uid: true });
+          requireApplied(moved, "move");
+          const remaining = await client.fetchAll([Number(item.uid)], { uid: true }, { uid: true });
+          if (remaining.length)
+            throw new Error(
+              "Move acknowledged but message remains in source; outcome may be unknown. Reconcile before retrying",
+            );
+          const destinationUid = moved ? moved.uidMap?.get(Number(item.uid)) : undefined;
+          if (!destinationUid || !moved || !("uidValidity" in moved) || !moved.uidValidity)
+            throw new Error("Move has no destination identity; outcome may be unknown. Reconcile before retrying");
+          const destination = await client.mailboxOpen(destinationFolder, { readOnly: true });
+          if (String(destination.uidValidity) !== String(moved.uidValidity))
+            throw new Error("Move destination identity changed; outcome may be unknown. Reconcile before retrying");
+          const copies = await client.fetchAll([destinationUid], { uid: true, flags: true }, { uid: true });
+          const copy = copies.find((message) => message.uid === destinationUid);
+          if (!copy || copy.emailId !== before.emailId || !(copy.flags instanceof Set))
+            throw new Error(
+              "Moved message not verified at destination; outcome may be unknown. Reconcile before retrying",
+            );
+          if (copy.flags.has("\\Seen") !== (markRead || before.flags.has("\\Seen")))
+            throw new Error("Move changed unread state; reconcile before retrying");
+          const verification = {
+            source_absence_verified: true,
+            destination_verified: true,
+            unread_state_verified: true,
+            destination_uid: String(destinationUid),
+            destination_uid_validity: String(destination.uidValidity),
+          };
+          await client.mailboxOpen(sourceFolder, { readOnly: false });
+          return verification;
+        };
         if (markRead) {
           requireApplied(
             await client.messageFlagsAdd(
@@ -1130,7 +1170,20 @@ export async function applyMailboxAction(
           );
         } else if (action === "archive") {
           const uids = accountItems.map((item) => Number(item.uid));
-          if (provider === "gmail")
+          if (provider === "gmail" && sourceFolder.toUpperCase() === "INBOX") {
+            const destinationFolder = await specialMailbox(client, "\\All", "[Gmail]/All Mail");
+            for (const item of accountItems) {
+              const verification = await verifiedGmailMove(item, destinationFolder);
+              results.push({
+                account: accountName,
+                uid: item.uid,
+                source_folder: sourceFolder,
+                cache_hidden: true,
+                ok: true,
+                ...verification,
+              });
+            }
+          } else if (provider === "gmail")
             requireApplied(
               await client.messageFlagsRemove(uids, ["\\Inbox"], { uid: true, useLabels: true, silent: true }),
               "archive",
@@ -1140,15 +1193,16 @@ export async function applyMailboxAction(
               await client.messageMove(uids, await specialMailbox(client, "\\Archive", "Archive"), { uid: true }),
               "archive",
             );
-          results.push(
-            ...accountItems.map((item) => ({
-              account: accountName,
-              uid: item.uid,
-              source_folder: sourceFolder,
-              cache_hidden: !sourceIsAllMail,
-              ok: true,
-            })),
-          );
+          if (!(provider === "gmail" && sourceFolder.toUpperCase() === "INBOX"))
+            results.push(
+              ...accountItems.map((item) => ({
+                account: accountName,
+                uid: item.uid,
+                source_folder: sourceFolder,
+                cache_hidden: !sourceIsAllMail,
+                ok: true,
+              })),
+            );
         } else if (action === "delete") {
           const uids = accountItems.map((item) => Number(item.uid));
           if (provider === "gmail")
@@ -1174,40 +1228,7 @@ export async function applyMailboxAction(
             }
             let verification = {};
             if (provider === "gmail" && !sourceIsAllMail) {
-              if (!client.capabilities.has("MOVE"))
-                throw new Error("Verified Gmail filing requires native MOVE; no copy/delete fallback was attempted");
-              const before = sourceMetadata.find((message) => String(message.uid) === item.uid);
-              if (!(before?.flags instanceof Set) || !before.emailId)
-                throw new Error("Cannot verify Gmail move without source identity and flags");
-              const moved = await client.messageMove(Number(item.uid), item.folder, { uid: true });
-              requireApplied(moved, "move");
-              const remaining = await client.fetchAll([Number(item.uid)], { uid: true }, { uid: true });
-              if (remaining.length)
-                throw new Error(
-                  "Move acknowledged but message remains in source; outcome may be unknown. Reconcile before retrying",
-                );
-              const destinationUid = moved && moved.uidMap?.get(Number(item.uid));
-              if (!destinationUid || !moved || !moved.uidValidity)
-                throw new Error("Move has no destination identity; outcome may be unknown. Reconcile before retrying");
-              const destination = await client.mailboxOpen(item.folder, { readOnly: true });
-              if (String(destination.uidValidity) !== String(moved.uidValidity))
-                throw new Error("Move destination identity changed; outcome may be unknown. Reconcile before retrying");
-              const copies = await client.fetchAll([destinationUid], { uid: true, flags: true }, { uid: true });
-              const copy = copies.find((message) => message.uid === destinationUid);
-              if (!copy || copy.emailId !== before.emailId || !(copy.flags instanceof Set))
-                throw new Error(
-                  "Moved message not verified at destination; outcome may be unknown. Reconcile before retrying",
-                );
-              if (copy.flags.has("\\Seen") !== (markRead || before.flags.has("\\Seen")))
-                throw new Error("Move changed unread state; reconcile before retrying");
-              verification = {
-                source_absence_verified: true,
-                destination_verified: true,
-                unread_state_verified: true,
-                destination_uid: String(destinationUid),
-                destination_uid_validity: String(destination.uidValidity),
-              };
-              await client.mailboxOpen(sourceFolder, { readOnly: false });
+              verification = await verifiedGmailMove(item, item.folder);
             } else if (provider === "gmail") {
               requireApplied(
                 await client.messageFlagsAdd(Number(item.uid), [item.folder], {

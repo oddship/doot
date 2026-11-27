@@ -21,7 +21,7 @@ vi.mock("imapflow", () => ({
     close = vi.fn();
     mailboxOpen = vi.fn(async (folder: string) => {
       this.folder = folder;
-      this.mailbox = { uidValidity: folder === "project" ? 77n : 7n };
+      this.mailbox = { uidValidity: folder === "project" || folder === "Canonical Mail" ? 77n : 7n };
       return this.mailbox;
     });
     getMailboxLock = vi.fn(async (folder: string) => {
@@ -29,7 +29,7 @@ vi.mock("imapflow", () => ({
       return { release: vi.fn() };
     });
     fetchAll = vi.fn(async (uids: number[]) => {
-      if (this.folder === "project") {
+      if (this.folder === "project" || this.folder === "Canonical Mail") {
         if (fake.mode === "missing") return [];
         return uids.map((uid) => ({
           uid,
@@ -55,6 +55,7 @@ vi.mock("imapflow", () => ({
       return true;
     });
     messageFlagsRemove = vi.fn(async () => true);
+    list = vi.fn(async () => [{ path: "Canonical Mail", specialUse: "\\All" }]);
     constructor() {
       if (fake.mode === "no-move") this.capabilities.delete("MOVE");
       fake.clients.push(this);
@@ -146,6 +147,31 @@ describe("verified Gmail moves", () => {
     expect(result.status).toBe("applied");
     expect(db.prepare("SELECT unread,present FROM messages WHERE uid='1'").get()).toEqual({ unread: 0, present: 0 });
   });
+  it("archives Gmail Inbox mail with verified MOVE to discovered All Mail, preserving unread state", async () => {
+    const result = await applyMailboxActions(["archive"], [item(), item("2")]);
+    expect(result.status).toBe("applied");
+    expect(result.results).toHaveLength(2);
+    expect(
+      result.results.every(
+        (receipt: any) =>
+          receipt.source_absence_verified && receipt.destination_verified && receipt.unread_state_verified,
+      ),
+    ).toBe(true);
+    expect(fake.clients[0].messageMove).toHaveBeenCalledWith(1, "Canonical Mail", { uid: true });
+    expect(fake.clients[0].messageFlagsRemove).not.toHaveBeenCalled();
+    expect(fake.clients[0].fetchAll.mock.calls.every((call: any[]) => !call[1]?.source)).toBe(true);
+    expect(db.prepare("SELECT unread,present FROM messages WHERE uid='1'").get()).toEqual({ unread: 1, present: 0 });
+  });
+  it.each(["noop", "missing", "identity", "seen", "mapping", "reject", "no-move"])(
+    "does not claim archive success after an unverified %s result",
+    async (mode) => {
+      fake.mode = mode;
+      const result = await applyMailboxActions(["archive"], [item()]);
+      expect(result.status).toBe("partial_failure");
+      expect(result.errors).not.toHaveLength(0);
+      expect(db.prepare("SELECT unread,present FROM messages WHERE uid='1'").get()).toEqual({ unread: 1, present: 1 });
+    },
+  );
   it("keeps All Mail filing label-only instead of moving the retained canonical message", async () => {
     db.prepare("UPDATE messages SET folder='All Mail'").run();
     db.prepare(
