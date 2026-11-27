@@ -276,7 +276,7 @@ export function toolsFor(state: Active): any[] {
       name: "email_request_body_access",
       label: "Request message body access",
       description:
-        "Direct tool only; unavailable inside codemode. Ask for body-read approval for up to 1000 exact cached references. For large saved scopes use reference_groups with account, folder and uid_csv instead of repeating full message objects. Alternatively use messages, or scope=current_search for a browser-selected Inbox search. Supply only one scope form. A single approval covers that immutable scope; processing chunks never require another approval. Emits headers only; never reads bodies. New matches are not covered.",
+        "Direct tool only; unavailable inside codemode. Ask for body-read approval for up to 1000 exact cached references. For large saved scopes use reference_groups with account, folder and uid_csv instead of repeating full message objects. Alternatively use messages, or scope=current_search for a browser-selected Inbox search. Supply only one scope form. A single approval covers that immutable scope; processing chunks never require another approval. Large requests return requested_count and a small messages_preview; the saved request and browser approval card retain ALL exact references. Preview size is not approval size. Emits headers only; never reads bodies. New matches are not covered.",
       parameters: objectSchema(
         {
           messages: {
@@ -388,7 +388,12 @@ export function toolsFor(state: Active): any[] {
           status: "approval_required",
           request_id: request.id,
           scope,
-          messages: context.messages,
+          requested_count: context.messages.length,
+          // The approval card and saved request above keep the complete scope.
+          // Avoid copying hundreds of headers into the model's ongoing context.
+          ...(context.messages.length <= BODY_ACCESS_LIMITS.perRun
+            ? { messages: context.messages }
+            : { messages_preview: context.messages.slice(0, BODY_ACCESS_LIMITS.batch), preview_only: true }),
           instruction: "Wait for the user to approve this request in the browser before reading bodies.",
         });
       },

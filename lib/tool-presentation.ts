@@ -35,8 +35,21 @@ export function toolInputSummary(name: string, args: any = {}) {
   if (name === "email_suggest_flow")
     return `${args.action || args.actions?.length ? mailActionLabel({ ...args, action: args.action || args.actions.at(-1) }) : "review"} · ${args.query || "flow pattern"}`;
   if (name === "email_list_folders") return args.account || "Connected account";
-  if (name === "email_request_body_access")
-    return `${Array.isArray(args.messages) ? args.messages.length : 0} message(s) · ${args.reason || "approval needed"}`;
+  if (name === "email_request_body_access") {
+    const count = Array.isArray(args.reference_groups)
+      ? args.reference_groups.reduce(
+          (sum: number, group: any) =>
+            sum +
+            (typeof group?.uid_csv === "string"
+              ? group.uid_csv.split(",").filter((uid: string) => uid.trim()).length
+              : 0),
+          0,
+        )
+      : Array.isArray(args.messages)
+        ? args.messages.length
+        : 0;
+    return `${args.scope === "current_search" ? "Selected Inbox search" : `${count} message(s)`} · ${args.reason || "approval needed"}`;
+  }
   if (name === "email_read_selected")
     return `${Array.isArray(args.messages) && args.messages.length ? args.messages.length : "Approved"} body excerpts${args.offset ? ` · offset ${args.offset}` : ""}`;
   if (name === "email_list_flows") return args.search || args.account || "Saved Flow definitions";
@@ -80,7 +93,7 @@ export function toolResultSummary(name: string, result: any, isError = false) {
   if (name === "email_update_selected_flow")
     return `Flow ${value.id || ""} updated · disabled for review${value.action ? ` · ${mailActionLabel(value)}` : ""}`;
   if (name === "email_request_body_access")
-    return `${(value.messages || []).length} message body request awaiting approval`;
+    return `${value.requested_count ?? (value.messages || []).length} message body request awaiting approval`;
   if (name === "memory_namespaces") return `${(value.namespaces || []).length} memory namespaces`;
   if (name === "memory_list") return `${(value.items || []).length} memory entries`;
   if (name === "memory_get") return value.found ? "Memory retrieved" : "No matching memory";

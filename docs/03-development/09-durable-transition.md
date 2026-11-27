@@ -28,6 +28,12 @@ access. Supply one scope form per request; groups cannot be combined with
 judgments with the direct `email_review_record` tool. Review recording and
 artifact writes remain unavailable inside read-only codemode scripts.
 
+For large body-approval scopes, the model-facing result includes `requested_count`
+and a small `messages_preview`, rather than every header. The emitted approval
+card, saved request and public body-approval API still contain the complete exact
+scope. The preview is not a smaller approval, and granting access still requires
+the separate explicit confirmation.
+
 For evidence recovery after a failed decision write or a lost model context,
 `email_review_next` accepts `depth=reread` with one to five exact approved
 `messages`. It re-supplies an excerpt even when those bodies were fully covered;

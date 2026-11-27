@@ -54,4 +54,23 @@ describe("Agent tool presentation", () => {
       "Archive alerts",
     );
   });
+
+  it("shows full approval size when model output contains only a preview", () => {
+    expect(
+      toolResultSummary("email_request_body_access", {
+        details: { requested_count: 574, messages_preview: [{ uid: "1" }], preview_only: true },
+      }),
+    ).toBe("574 message body request awaiting approval");
+    expect(toolResultSummary("email_request_body_access", { details: { messages: [{}, {}] } })).toBe(
+      "2 message body request awaiting approval",
+    );
+    expect(
+      toolInputSummary("email_request_body_access", {
+        reference_groups: [{ account: "fake", folder: "INBOX", uid_csv: "1, 2,3" }],
+      }),
+    ).toContain("3 message(s)");
+    expect(toolInputSummary("email_request_body_access", { scope: "current_search" })).toContain(
+      "Selected Inbox search",
+    );
+  });
 });

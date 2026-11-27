@@ -183,7 +183,10 @@ describe("approved body review", () => {
     expect(lookups).toHaveLength(1);
     expect(JSON.parse(lookups[0][0][1])).toEqual(expected);
     expect(result.details.status).toBe("approval_required");
-    expect(result.details.messages).toEqual(expected);
+    expect(result.details.requested_count).toBe(expected.length);
+    expect(result.details.messages_preview).toEqual(expected.slice(0, 5));
+    expect(result.details.preview_only).toBe(true);
+    expect(result.details).not.toHaveProperty("messages");
     expect(current.selected).toEqual(refs.slice(0, 50));
     expect(current.awaitingBodyApproval).toBe(true);
     expect(current.readBodyKeys.size).toBe(0);
@@ -191,6 +194,8 @@ describe("approved body review", () => {
     expect(current.sink).toHaveBeenCalledWith(
       expect.objectContaining({ type: "data-read-approval", data: expect.objectContaining({ messages: expected }) }),
     );
+    const persisted = store.mock.calls.find(([args]) => args[0] === "session-event");
+    expect(JSON.parse(persisted![0][1]).metadata.request.messages).toEqual(expected);
   });
   it("rejects malformed, oversized and ambiguous compact scopes before looking up headers", async () => {
     const group = { account: "work", folder: "INBOX", uid_csv: "1,2" };
