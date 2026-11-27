@@ -91,6 +91,13 @@ coverage ranges and per-message judgments. `bodies_read`, `fully_read`, and
 the evidence correctly. Read-only API endpoints do not initiate body fetches;
 `GET /message` is an explicitly requested body read and preserves unread state.
 
+Review pages accept `filter=undecided` or `filter=supplied_undecided` to locate
+missing judgments without paging past completed work. The default is `all`.
+`filtered_total`, `offset` and `next_offset` describe the filtered list; coverage
+and disposition counters still describe the whole approved review. These filters
+read saved metadata only. Doot can recover a listed message's approved content
+with `email_review_next` using `depth=reread` and exact references.
+
 ## Exact proposals and confirmation
 
 `POST /proposals` prepares a local proposal. It does not execute it:

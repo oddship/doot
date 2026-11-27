@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { REVIEW_PROGRESS_FILTERS } from "@/lib/body-review-schema";
 
 const object = z.object({}).catchall(z.unknown());
 const text = z.string().min(1).max(500);
@@ -191,7 +192,13 @@ export const V1_OPERATIONS: ApiOperation[] = [
     "Read paginated review coverage and per-message judgments",
     {
       custom: "review",
-      query: z.object({ offset: integer(Number.MAX_SAFE_INTEGER).optional(), limit: integer(50).optional() }).strict(),
+      query: z
+        .object({
+          offset: integer(Number.MAX_SAFE_INTEGER).optional(),
+          limit: integer(50).optional(),
+          filter: z.enum(REVIEW_PROGRESS_FILTERS).optional(),
+        })
+        .strict(),
     },
   ),
   op("GET", "artifacts", "Page saved artifact metadata without loading note contents", {

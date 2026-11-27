@@ -5,6 +5,32 @@ export type BodyRef = { account: string; folder?: string; uid: string };
 export const BODY_ACCESS_LIMITS = { approval: 1000, batch: 5, perRun: 50, textChars: 6_000 };
 export const bodyRefKey = (ref: BodyRef) => JSON.stringify([ref.account, ref.folder || "", ref.uid]);
 
+// A compact transport for an exact scope, not a search or a body-read permission.
+export function expandBodyReferenceGroups(groups: unknown): BodyRef[] {
+  if (!Array.isArray(groups) || !groups.length || groups.length > BODY_ACCESS_LIMITS.approval)
+    throw new Error("Supply non-empty folder-scoped reference groups");
+  const refs: BodyRef[] = [];
+  for (const group of groups) {
+    if (
+      !group ||
+      typeof group.account !== "string" ||
+      !group.account.trim() ||
+      typeof group.folder !== "string" ||
+      !group.folder.trim() ||
+      typeof group.uid_csv !== "string" ||
+      group.uid_csv.length > 20_000
+    )
+      throw new Error("Each reference group requires an account, folder and UID CSV");
+    const uids = group.uid_csv.split(",").map((uid: string) => uid.trim());
+    if (refs.length + uids.length > BODY_ACCESS_LIMITS.approval)
+      throw new Error(`Approve at most ${BODY_ACCESS_LIMITS.approval} exact references`);
+    if (uids.some((uid: string) => !/^\d+$/.test(uid)))
+      throw new Error("UID CSV must contain only comma-separated numeric UIDs");
+    refs.push(...uids.map((uid: string) => ({ account: group.account, folder: group.folder, uid })));
+  }
+  return refs;
+}
+
 export function approvedBodyBatch(
   selected: BodyRef[],
   input: { messages?: BodyRef[]; offset?: number; limit?: number },

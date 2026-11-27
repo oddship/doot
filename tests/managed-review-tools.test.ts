@@ -120,3 +120,26 @@ it("rejects another conversation before its reader runs", async () => {
   ).rejects.toThrow("approval");
   expect(store).not.toHaveBeenCalled();
 });
+
+it("re-supplies completed approved content through the direct tool without changing its saved judgment", async () => {
+  const current = state();
+  const tools = toolsFor(current);
+  await tools.find((tool) => tool.name === "email_review_next").execute("initial", { review_id: "snapshot" });
+  await tools
+    .find((tool) => tool.name === "email_review_record")
+    .execute("decide", {
+      review_id: "snapshot",
+      decisions: [{ account: "fake", folder: "INBOX", uid: "1", disposition: "retain", reason: "Synthetic record" }],
+    });
+  const result = await tools
+    .find((tool) => tool.name === "email_review_next")
+    .execute("recover", {
+      review_id: "snapshot",
+      depth: "reread",
+      messages: [{ account: "fake", folder: "INBOX", uid: "1" }],
+    });
+  expect(result.details.messages[0]).toMatchObject({ uid: "1", body_text: "Synthetic newsletter" });
+  expect(result.details.progress).toMatchObject({ bodies_read: 5, fully_read: 5, decided: 1 });
+  expect(store.mock.calls.every(([args]) => ["read-batch", "session-event"].includes(args[0]))).toBe(true);
+  expect(db.prepare("SELECT count(*) count FROM actions").get()).toEqual({ count: 0 });
+});

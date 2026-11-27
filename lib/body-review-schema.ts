@@ -1,10 +1,14 @@
 const number = { type: "integer", minimum: 0 };
 const ref = { account: { type: "string" }, folder: { type: "string" }, uid: { type: "string" } };
+export const REVIEW_PROGRESS_FILTERS = ["all", "undecided", "supplied_undecided"] as const;
+export type ReviewProgressFilter = (typeof REVIEW_PROGRESS_FILTERS)[number];
 export const reviewProgressOutputSchema = {
   type: "object",
   properties: {
     review_id: { type: "string" },
     total: number,
+    filter: { type: "string", enum: [...REVIEW_PROGRESS_FILTERS] },
+    filtered_total: number,
     bodies_read: number,
     fully_read: number,
     unread: number,

@@ -110,6 +110,67 @@ describe("application-managed approved body review", () => {
     expect(read).toHaveBeenCalledTimes(7);
   });
 
+  it("recovers fully supplied but undecided evidence without inflating coverage or changing decisions", async () => {
+    const messages = approve(2);
+    const read = reader();
+    await readReviewNext("session-test", "snapshot", "supplied", read);
+    expect(reviewProgress("session-test", "snapshot")).toMatchObject({ fully_read: 2, decided: 0 });
+    const result = await readReviewNext("session-test", "snapshot", "recover", read, {
+      depth: "reread",
+      messages: [messages[0]],
+    });
+    expect(result.messages).toHaveLength(1);
+    expect(result.messages[0]).toMatchObject({ uid: "1", body_offset: 0, body_text: "x".repeat(80) });
+    recordReviewDecisions("session-test", "snapshot", [
+      { ...messages[0], disposition: "retain", reason: "Recovered synthetic evidence" },
+    ]);
+    const again = await readReviewNext("session-test", "snapshot", "reassess", read, {
+      depth: "reread",
+      messages: [messages[0]],
+    });
+    expect(again.progress).toMatchObject({ bodies_read: 2, fully_read: 2, decided: 1 });
+    expect(reviewProgress("session-test", "snapshot").messages[0]).toMatchObject({
+      covered_ranges: [[0, 80]],
+      verdict: { disposition: "retain", reason: "Recovered synthetic evidence" },
+    });
+    expect(db.prepare("SELECT count(*) count FROM actions").get()).toEqual({ count: 0 });
+  });
+
+  it("can recover a specific long-body page after coverage is complete", async () => {
+    const messages = approve(1);
+    const read = reader(9000);
+    await readReviewNext("session-test", "snapshot", "first", read, { depth: "full" });
+    await readReviewNext("session-test", "snapshot", "tail", read, { depth: "full" });
+    const result = await readReviewNext("session-test", "snapshot", "recover-page", read, {
+      depth: "reread",
+      messages,
+      body_offset: 6000,
+      chars: 1000,
+    });
+    expect(result.messages[0]).toMatchObject({ body_offset: 6000, body_next_offset: 7000, body_has_more: true });
+    expect(result.progress).toMatchObject({ bodies_read: 1, fully_read: 1, decided: 0 });
+    expect(reviewProgress("session-test", "snapshot").messages[0].covered_ranges).toEqual([[0, 9000]]);
+  });
+
+  it("requires explicit in-scope references and valid offsets for rereads before invoking its reader", async () => {
+    const messages = approve(1);
+    const read = reader();
+    for (const options of [
+      { depth: "reread" as const },
+      { depth: "reread" as const, messages: [] },
+      { depth: "reread" as const, messages, body_offset: -1 },
+      { depth: "reread" as const, messages, body_offset: 0.5 },
+      { depth: "initial" as const, messages, body_offset: 0 },
+      { depth: "reread" as const, messages: [{ ...messages[0], uid: "999" }] },
+      { depth: "reread" as const, messages: [{ ...messages[0], folder: "Archive" }] },
+    ])
+      await expect(readReviewNext("session-test", "snapshot", "invalid", read, options)).rejects.toThrow();
+    await expect(
+      readReviewNext("another-session", "snapshot", "other", read, { depth: "reread", messages }),
+    ).rejects.toThrow("approval");
+    expect(read).not.toHaveBeenCalled();
+  });
+
   it("does not silently add new arrivals to a saved scope", async () => {
     approve(1);
     db.prepare("UPDATE agent_events SET metadata_json=? WHERE event_type='body_read_requested'").run(
@@ -124,6 +185,51 @@ describe("application-managed approved body review", () => {
         messages: [{ ...refs(1)[0], folder: "Trash" }],
       }),
     ).rejects.toThrow("outside");
+  });
+
+  it("finds supplied undecided evidence beyond the first ledger page with global counters intact", async () => {
+    approve(60);
+    const read = reader();
+    for (let batch = 0; batch < 11; batch++) {
+      const result = await readReviewNext("session-test", "snapshot", `batch-${batch}`, read);
+      if (batch < 10)
+        recordReviewDecisions(
+          "session-test",
+          "snapshot",
+          result.messages.map((ref: any) => ({ ...ref, disposition: "retain", reason: "Synthetic record" })),
+        );
+    }
+    const calls = read.mock.calls.length;
+    const pending = reviewProgress("session-test", "snapshot", 0, 2, "supplied_undecided");
+    expect(pending).toMatchObject({
+      total: 60,
+      bodies_read: 55,
+      fully_read: 55,
+      decided: 50,
+      pending_decisions: 10,
+      filter: "supplied_undecided",
+      filtered_total: 5,
+      next_offset: 2,
+    });
+    expect(pending.messages.map((item) => item.uid)).toEqual(["51", "52"]);
+    expect(
+      reviewProgress("session-test", "snapshot", 2, 2, "supplied_undecided").messages.map((item) => item.uid),
+    ).toEqual(["53", "54"]);
+    expect(reviewProgress("session-test", "snapshot", 0, 50, "undecided")).toMatchObject({
+      filtered_total: 10,
+      next_offset: null,
+    });
+    recordReviewDecisions("session-test", "snapshot", [
+      { ...refs(60)[50], disposition: "retain", reason: "Recovered synthetic record" },
+    ]);
+    expect(reviewProgress("session-test", "snapshot", 0, 50, "supplied_undecided")).toMatchObject({
+      total: 60,
+      filtered_total: 4,
+      decided: 51,
+    });
+    expect(read).toHaveBeenCalledTimes(calls);
+    expect(() => reviewProgress("another-session", "snapshot", 0, 5, "supplied_undecided")).toThrow("approval");
+    expect(() => reviewProgress("session-test", "snapshot", 0, 5, "invalid" as any)).toThrow("page");
   });
 
   it("requires saved explicit approval and rolls back mixed invalid decisions", async () => {

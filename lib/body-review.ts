@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { BODY_ACCESS_LIMITS, type BodyRef, bodyRefKey, compactMessageBody } from "@/lib/agent-body-access";
+import { REVIEW_PROGRESS_FILTERS, type ReviewProgressFilter } from "@/lib/body-review-schema";
 import { db, json } from "@/lib/database";
 
 type Verdict = { disposition: "delete" | "retain" | "uncertain"; reason: string };
@@ -92,12 +93,17 @@ function addRange(item: Item, start: number, end: number) {
   }
   item.ranges = merged;
 }
-function progress(review: Review, offset = 0, limit = 20) {
+function progress(review: Review, offset = 0, limit = 20, filter: ReviewProgressFilter = "all") {
   const dispositions = { delete: 0, retain: 0, uncertain: 0 };
   for (const item of review.items) if (item.verdict) dispositions[item.verdict.disposition]++;
+  const listed = review.items.filter(
+    (item) => filter === "all" || (!item.verdict && (filter === "undecided" || item.initialRead)),
+  );
   return {
     review_id: review.id,
     total: review.items.length,
+    filter,
+    filtered_total: listed.length,
     bodies_read: review.items.filter((item) => item.initialRead).length,
     fully_read: review.items.filter(complete).length,
     unread: review.items.filter((item) => !item.initialRead).length,
@@ -105,7 +111,7 @@ function progress(review: Review, offset = 0, limit = 20) {
     pending_decisions: review.items.filter((item) => !item.verdict).length,
     in_flight: review.items.filter((item) => item.lease && item.lease.until > Date.now()).length,
     dispositions,
-    messages: review.items.slice(offset, offset + limit).map((item) => ({
+    messages: listed.slice(offset, offset + limit).map((item) => ({
       account: item.account,
       folder: item.folder,
       uid: item.uid,
@@ -116,13 +122,26 @@ function progress(review: Review, offset = 0, limit = 20) {
       next_body_offset: complete(item) ? null : coveredEnd(item),
       verdict: item.verdict ?? null,
     })),
-    next_offset: offset + limit < review.items.length ? offset + limit : null,
+    next_offset: offset + limit < listed.length ? offset + limit : null,
   };
 }
-export function reviewProgress(sessionId: string, id: string, offset = 0, limit = 20) {
-  if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 50)
+export function reviewProgress(
+  sessionId: string,
+  id: string,
+  offset = 0,
+  limit = 20,
+  filter: ReviewProgressFilter = "all",
+) {
+  if (
+    !Number.isSafeInteger(offset) ||
+    offset < 0 ||
+    !Number.isSafeInteger(limit) ||
+    limit < 1 ||
+    limit > 50 ||
+    !REVIEW_PROGRESS_FILTERS.includes(filter)
+  )
     throw new Error("Invalid review progress page");
-  return progress(load(sessionId, id), offset, limit);
+  return progress(load(sessionId, id), offset, limit, filter);
 }
 export function latestBodyReviewId(sessionId: string): string | undefined {
   const row = db
@@ -136,13 +155,19 @@ export async function readReviewNext(
   id: string,
   callId: string,
   reader: (refs: BodyRef[]) => Promise<{ messages: any[]; metrics?: any }>,
-  options: { depth?: "initial" | "full"; limit?: number; chars?: number; messages?: BodyRef[] } = {},
+  options: {
+    depth?: "initial" | "full" | "reread";
+    limit?: number;
+    chars?: number;
+    messages?: BodyRef[];
+    body_offset?: number;
+  } = {},
 ) {
   const depth = options.depth ?? "initial";
   const limit = options.limit ?? BODY_ACCESS_LIMITS.batch;
-  const chars = options.chars ?? (depth === "initial" ? 2000 : BODY_ACCESS_LIMITS.textChars);
+  const chars = options.chars ?? (depth === "full" ? BODY_ACCESS_LIMITS.textChars : 2000);
   if (
-    !["initial", "full"].includes(depth) ||
+    !["initial", "full", "reread"].includes(depth) ||
     !Number.isSafeInteger(limit) ||
     limit < 1 ||
     limit > 5 ||
@@ -151,6 +176,14 @@ export async function readReviewNext(
     chars > BODY_ACCESS_LIMITS.textChars
   )
     throw new Error("Invalid review read bounds");
+  if (
+    (depth === "reread" &&
+      (!Array.isArray(options.messages) || !options.messages.length || options.messages.length > 5)) ||
+    (options.body_offset !== undefined && depth !== "reread") ||
+    !Number.isSafeInteger(options.body_offset ?? 0) ||
+    (options.body_offset ?? 0) < 0
+  )
+    throw new Error("Rereading requires one to five exact approved references and a non-negative body offset");
   const reserved = db
     .transaction(() => {
       const review = load(sessionId, id);
@@ -168,8 +201,8 @@ export async function readReviewNext(
         review.items
           .flatMap((item, index) => {
             if (item.lease || (wanted && !wanted.has(bodyRefKey(item)))) return [];
-            if (depth === "initial" ? item.initialRead : complete(item)) return [];
-            return [{ index, offset: coveredEnd(item), chars }];
+            if (depth !== "reread" && (depth === "initial" ? item.initialRead : complete(item))) return [];
+            return [{ index, offset: depth === "reread" ? (options.body_offset ?? 0) : coveredEnd(item), chars }];
           })
           .slice(0, limit);
       const replay = Boolean(prior?.done);

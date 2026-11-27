@@ -18,6 +18,24 @@ The configured cache path determines the private `<cache-path>.agent-sessions/` 
 
 Legacy History context is imported once as untrusted transcript context. Legacy body approvals are not imported. Existing Flow creation provenance is restored from History and combined with the Durable document. New turns explicitly replace selected references and reset run budgets only after any old run settles. Overlapping browser requests are rejected before they can overwrite run context.
 
+Large exact body-review requests may use `reference_groups` on the direct
+`email_request_body_access` tool: each group supplies `account`, `folder` and
+`uid_csv`. This avoids repeating account and folder for every message. Groups
+expand into the same header-only approval snapshot as explicit `messages`, with
+the same 1,000-reference limit and cached-reference checks. They do not grant body
+access. Supply one scope form per request; groups cannot be combined with
+`messages` or `scope=current_search`. After each content-review batch, persist
+judgments with the direct `email_review_record` tool. Review recording and
+artifact writes remain unavailable inside read-only codemode scripts.
+
+For evidence recovery after a failed decision write or a lost model context,
+`email_review_next` accepts `depth=reread` with one to five exact approved
+`messages`. It re-supplies an excerpt even when those bodies were fully covered;
+an optional `body_offset` selects a later page. This mode preserves cumulative
+coverage and existing judgments, and cannot include references outside the
+original approved snapshot. Ordinary initial/full paging still skips supplied
+or completed content.
+
 The internal token-protected `/api/agent/recover` tick resumes interrupted Durable agent conversations. Legacy runs with no Durable file are still marked interrupted on startup. The existing SSE shape and History endpoints are unchanged; committed assistant/tool-result entries have idempotent History projection. Cancellation is available through `POST /api/agent/sessions/:id/cancel` with `{ "confirm": true }`. Browser mailbox proposal/Flow/draft/folder execution remains unchanged and is never resumed by Durable.
 
 Validation includes production-adapter faux model turns, same-ID continuation after reopening, History projection deduplication, body-budget reservation restoration, and unsafe-tool interruption without replay, in addition to the previously completed process-crash/mock-IMAP tests. Tests use private databases and synthetic messages only.

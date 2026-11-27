@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { ZodError } from "zod";
 import { type ApiRouteHandler, assertTrustedRequest, errorResponse, RouteError, requestBody } from "@/lib/api/context";
 import { apiOpenApiDocument, V1_OPERATIONS } from "@/lib/api/v1-contract";
+import type { ReviewProgressFilter } from "@/lib/body-review-schema";
 
 function responseHeaders(response: Response) {
   response.headers.set("X-Doot-API-Version", "1");
@@ -130,6 +131,7 @@ async function customOperation(kind: string, params: Record<string, string>, url
           params.reviewId,
           Number(url.searchParams.get("offset") || 0),
           Number(url.searchParams.get("limit") || 20),
+          (url.searchParams.get("filter") || "all") as ReviewProgressFilter,
         );
       } catch (error) {
         throw new RouteError((error as Error).message, /bounds|page/.test((error as Error).message) ? 400 : 404);

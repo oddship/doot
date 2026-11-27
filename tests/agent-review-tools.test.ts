@@ -164,6 +164,63 @@ describe("approved body review", () => {
     expect(store.mock.calls.some(([args]) => args[0] === "read")).toBe(false);
     expect(current.sink).toHaveBeenCalledWith(expect.objectContaining({ type: "data-read-approval" }));
   });
+  it("expands a large compact scope into the same header-only approval gate", async () => {
+    const current = state();
+    const groups = [
+      { account: "work", folder: "INBOX", uid_csv: Array.from({ length: 574 }, (_, i) => i + 1).join(",") },
+      { account: "personal", folder: "Receipts", uid_csv: "1, 2" },
+    ];
+    const expected = [
+      ...Array.from({ length: 574 }, (_, i) => ({ account: "work", folder: "INBOX", uid: String(i + 1) })),
+      { account: "personal", folder: "Receipts", uid: "1" },
+      { account: "personal", folder: "Receipts", uid: "2" },
+    ];
+    const result = await tool("email_request_body_access", current).execute("request", {
+      reference_groups: groups,
+      reason: "Review mixed records",
+    });
+    const lookups = store.mock.calls.filter(([args]) => args[0] === "message-context");
+    expect(lookups).toHaveLength(1);
+    expect(JSON.parse(lookups[0][0][1])).toEqual(expected);
+    expect(result.details.status).toBe("approval_required");
+    expect(result.details.messages).toEqual(expected);
+    expect(current.selected).toEqual(refs.slice(0, 50));
+    expect(current.awaitingBodyApproval).toBe(true);
+    expect(current.readBodyKeys.size).toBe(0);
+    expect(store.mock.calls.every(([args]) => ["message-context", "session-event"].includes(args[0]))).toBe(true);
+    expect(current.sink).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "data-read-approval", data: expect.objectContaining({ messages: expected }) }),
+    );
+  });
+  it("rejects malformed, oversized and ambiguous compact scopes before looking up headers", async () => {
+    const group = { account: "work", folder: "INBOX", uid_csv: "1,2" };
+    for (const params of [
+      { reference_groups: [] },
+      { reference_groups: [{ ...group, folder: "" }] },
+      { reference_groups: [{ ...group, account: " " }] },
+      { reference_groups: [{ ...group, uid_csv: "" }] },
+      { reference_groups: [{ ...group, uid_csv: "1,,2" }] },
+      { reference_groups: [{ ...group, uid_csv: "1,2-9" }] },
+      { reference_groups: [{ ...group, uid_csv: "1,".repeat(1001) }] },
+      { reference_groups: [{ ...group, uid_csv: "1".repeat(20_001) }] },
+      { reference_groups: [group], messages: refs.slice(0, 1) },
+      { reference_groups: [group], scope: "current_search" },
+    ])
+      await expect(tool("email_request_body_access").execute("bad", params)).rejects.toThrow();
+    expect(store).not.toHaveBeenCalled();
+  });
+  it("checks every expanded reference against cached headers and preserves folder identity", async () => {
+    store.mockResolvedValue({ messages: [{ account: "work", folder: "INBOX", uid: "1" }] });
+    await expect(
+      tool("email_request_body_access").execute("missing", {
+        reference_groups: [{ account: "work", folder: "Archive", uid_csv: "1" }],
+        reason: "Review",
+      }),
+    ).rejects.toThrow("no longer in the cache");
+    expect(store).toHaveBeenCalledTimes(1);
+    expect(store.mock.calls[0][0][0]).toBe("message-context");
+    expect(JSON.parse(store.mock.calls[0][0][1])).toEqual([{ account: "work", folder: "Archive", uid: "1" }]);
+  });
   it("requires a browser-selected search and caps approval snapshots", async () => {
     const current = state();
     current.selectedSearch = undefined;

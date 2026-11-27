@@ -218,9 +218,21 @@ describe("browser-free workflow", () => {
     await readReviewNext("synthetic-session", "body-request", "synthetic-read", async (refs) => ({
       messages: refs.map((ref) => ({ ...ref, body_text: "Synthetic optional newsletter" })),
     }));
+    const pending = await api(
+      "GET",
+      "/agent/sessions/synthetic-session/reviews/body-request?filter=supplied_undecided",
+    );
+    expect(pending.data).toMatchObject({ total: 1, filtered_total: 1, decided: 0 });
+    expect(pending.data.messages[0].uid).toBe("1");
+    expect((await api("GET", "/agent/sessions/synthetic-session/reviews/body-request?filter=invalid")).status).toBe(
+      400,
+    );
     recordReviewDecisions("synthetic-session", "body-request", [
       { ...messages[0], disposition: "delete", reason: "Synthetic optional content" },
     ]);
+    expect(
+      (await api("GET", "/agent/sessions/synthetic-session/reviews/body-request?filter=supplied_undecided")).data,
+    ).toMatchObject({ total: 1, filtered_total: 0, decided: 1, messages: [], next_offset: null });
     expect((await api("GET", "/agent/sessions/synthetic-session/reviews")).data.reviews[0]).toMatchObject({
       decided: 1,
       dispositions: { delete: 1 },
