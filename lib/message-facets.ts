@@ -1,6 +1,6 @@
 import { db, messageWhere } from "@/lib/database";
 
-export type FacetInput = { account?: string; query?: string; days?: number; limit?: number };
+export type FacetInput = { account?: string; folder?: string; query?: string; days?: number; limit?: number };
 type FacetRow = { account: string; account_email: string; sender: string; date_ts: number };
 
 // Match SQLite's default BINARY ordering, including non-ASCII sender names.
@@ -27,10 +27,12 @@ export function messageFacets(input: FacetInput) {
   const domains = new Map<string, number>();
   let total = 0;
 
+  const source = input.folder ? "messages" : "canonical_messages";
+
   // One consistent read snapshot and one deduplication pass. Iterate only the
   // required headers, never message bodies or an array of the complete cache.
   for (const row of db
-    .prepare(`SELECT account,account_email,sender,date_ts FROM canonical_messages messages${where}`)
+    .prepare(`SELECT account,account_email,sender,date_ts FROM ${source} messages${where}`)
     .iterate(...values) as Iterable<FacetRow>) {
     total++;
     const key = JSON.stringify([row.account, row.account_email]);

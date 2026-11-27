@@ -118,6 +118,22 @@ describe("lightweight canonical ranking and single-pass facets", () => {
       expect(messageFacets(input)).toEqual(legacyFacets(db, input, where, values, timestamp));
     }
   });
+  it("ranks all exact-folder headers across accounts without including already filed copies", async () => {
+    seed("a", "Archive", "1", "archived", timestamp, "Filed <filed@example.test>");
+    seed("a", "INBOX", "2", "shared", timestamp, "Inbox <inbox@example.test>");
+    seed("a", "Archive", "3", "shared", timestamp, "Copy <copy@example.test>");
+    seed("b", "INBOX", "4", "other", timestamp, "Inbox <inbox@example.test>");
+    seed("b", "INBOX", "5", "hidden", timestamp, "Hidden <hidden@example.test>", 0);
+    const result = messageFacets({ folder: "INBOX" });
+    expect(result.total).toBe(2);
+    expect(result.top_senders).toEqual([{ name: "Inbox <inbox@example.test>", count: 2 }]);
+    expect(result.accounts.map((account) => account.account)).toEqual(["a", "b"]);
+    expect(messageFacets({ folder: "INBOX", account: "b" }).total).toBe(1);
+    expect(messageFacets({ folder: "Archive" }).total).toBe(2);
+    expect(messageFacets({ folder: "INBOX", query: "from:filed@example.test" }).total).toBe(0);
+    const { store } = await import("@/lib/store");
+    expect(await store(["facets", "--folder", "INBOX"])).toMatchObject({ total: 2, filters: { folder: "INBOX" } });
+  });
   it("uses just one metadata-only SELECT for all aggregates", () => {
     seed("a", "INBOX", "1", "m1", timestamp);
     const spy = vi.spyOn(db, "prepare");

@@ -453,6 +453,7 @@ export async function store<T = any>(args: string[] = []): Promise<T> {
     case "facets":
       result = messageFacets({
         account: option(rest, "--account", "all"),
+        folder: option(rest, "--folder"),
         query: option(rest, "--query"),
         days: numberOption(rest, "--days", 0),
         limit: numberOption(rest, "--limit", 25),

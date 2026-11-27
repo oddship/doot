@@ -8,7 +8,7 @@ chat, exact approvals, jobs and review ledgers. `email_list_artifacts` and
 `email_search` accepts an explicit `folder`; use `INBOX` for Inbox-only counts.
 
 - `email_dashboard_snapshot` — compact totals, accounts, recent headers, proposals, and latest workspace.
-- `email_facets` — counts grouped by account, age, sender, and domain.
+- `email_facets` — counts grouped by account, age, sender, and domain. Set `folder="INBOX"` for a global Inbox-only ranking; omitting it keeps canonical cache-wide aggregation. Counts cover all matching cached headers, while sender/domain output is the top requested groups.
 - `email_search` — targeted FTS5/field search with explicit limit, offset, totals, and next offset.
 - `email_request_body_access` — displays an explicit browser approval card for exact message references; it does not read bodies.
 - `email_read_selected` — reads only UI-selected messages through the safe reader.
