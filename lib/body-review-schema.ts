@@ -22,6 +22,8 @@ export const reviewProgressOutputSchema = {
         type: "object",
         properties: {
           ...ref,
+          sender: { type: "string" },
+          subject: { type: "string" },
           initial_read: { type: "boolean" },
           fully_read: { type: "boolean" },
           body_chars_total: { type: ["integer", "null"] },

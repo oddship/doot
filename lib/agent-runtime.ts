@@ -405,7 +405,7 @@ export function toolsFor(state: Active): any[] {
       name: "email_review_next",
       label: "Read next review excerpts",
       description:
-        "Read excerpts inside an exact browser-approved review. Default initial depth supplies 2000 characters per message once, following real cursors. Use full depth for important ambiguities, not every long newsletter. To recover or reassess previously supplied evidence, use depth=reread with one to five exact messages; body_offset optionally selects a page even after full coverage. Rereading preserves saved coverage and decisions and needs no new approval. Returns authoritative progress, not a claim that a decision is correct. A repeated call ID replays its original pages. Plain structured result: r.messages and r.progress in codemode.",
+        "Read excerpts inside an exact browser-approved review. Default initial depth supplies 2000 characters per message once, following real cursors. Use full depth for important ambiguities, not every long newsletter. To recover or reassess previously supplied evidence, use depth=reread with one to five exact messages; body_offset optionally selects a page even after full coverage. Rereading preserves saved coverage and decisions and needs no new approval. Returns authoritative progress, not a claim that a decision is correct. A repeated call ID replays its original pages. Plain structured result: r.messages and r.progress in codemode. Page text is m.body_text, not m.excerpt; ensure nonempty text reaches classification for nonempty pages. Return compact decisions and evidence cues, then record them directly before another batch.",
       parameters: objectSchema({
         review_id: stringSchema,
         depth: { enum: ["initial", "full", "reread"] },
@@ -440,7 +440,7 @@ export function toolsFor(state: Active): any[] {
       name: "email_review_progress",
       label: "Inspect saved review progress",
       description:
-        "Read authoritative counts and per-message decisions for an approved review. Use filter=supplied_undecided to recover exact references whose excerpts were supplied but have no judgment, anywhere in a large review. filter=undecided also includes unread messages. Offset, next_offset and filtered_total refer to the filtered list; total and disposition/coverage counters always cover the whole review. Reads no bodies and never includes future matches.",
+        "Read authoritative counts and per-message decisions for an approved review. Use filter=supplied_undecided to recover exact references whose excerpts were supplied but have no judgment, anywhere in a large review. filter=undecided also includes unread messages. Offset, next_offset and filtered_total refer to the filtered list; total and disposition/coverage counters always cover the whole review. Includes saved sender/subject headers so exact-scope summaries can group ledger rows without reconstructing mappings or querying fresh mail. Reads no bodies and never includes future matches.",
       parameters: objectSchema({
         review_id: stringSchema,
         offset: { type: "integer", minimum: 0 },

@@ -115,6 +115,8 @@ function progress(review: Review, offset = 0, limit = 20, filter: ReviewProgress
       account: item.account,
       folder: item.folder,
       uid: item.uid,
+      sender: item.sender,
+      subject: item.subject,
       initial_read: Boolean(item.initialRead),
       fully_read: complete(item),
       body_chars_total: item.total ?? null,
