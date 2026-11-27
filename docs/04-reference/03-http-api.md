@@ -86,7 +86,8 @@ covers only that immutable body snapshot and **does not approve mailbox changes*
 
 `GET /agent/sessions/{sessionId}/reviews` lists approved review summaries.
 `GET /agent/sessions/{sessionId}/reviews/{reviewId}?offset=0&limit=20` returns
-coverage ranges, immutable approved sender/subject headers, and per-message judgments. `bodies_read`, `fully_read`, and
+coverage ranges, immutable approved sender/subject/date headers, and per-message judgments.
+Dates may be absent in older approved snapshots. `bodies_read`, `fully_read`, and
 `decided` are different quantities. Tool delivery does not prove the model used
 the evidence correctly. Read-only API endpoints do not initiate body fetches;
 `GET /message` is an explicitly requested body read and preserves unread state.

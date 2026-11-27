@@ -14,7 +14,12 @@ const refs = (count: number) =>
   Array.from({ length: count }, (_, index) => ({ account: "synthetic", folder: "INBOX", uid: String(index + 1) }));
 function approve(count: number, id = "snapshot", headers = false) {
   const messages = headers
-    ? refs(count).map((ref) => ({ ...ref, sender: "Synthetic <sender@example.test>", subject: `Snapshot ${ref.uid}` }))
+    ? refs(count).map((ref) => ({
+        ...ref,
+        sender: "Synthetic <sender@example.test>",
+        subject: `Snapshot ${ref.uid}`,
+        date: "Mon, 01 Jun 2026 00:00:00 +0000",
+      }))
     : refs(count);
   db.prepare(
     "INSERT OR IGNORE INTO agent_sessions(id,title,started_at,updated_at) VALUES('session-test','Synthetic','now','now')",
@@ -52,15 +57,26 @@ describe("application-managed approved body review", () => {
       uid: "2",
       sender: "Synthetic <sender@example.test>",
       subject: "Snapshot 2",
+      date: "Mon, 01 Jun 2026 00:00:00 +0000",
       initial_read: false,
     });
     expect(page.messages[0]).not.toHaveProperty("body_text");
     db.prepare(
-      "INSERT INTO messages(account,account_email,folder,uid,sender,subject,fetched_at) VALUES(?,?,?,?,?,?,?)",
-    ).run("synthetic", "synthetic@example.test", "INBOX", "2", "Changed <changed@example.test>", "New header", "now");
+      "INSERT INTO messages(account,account_email,folder,uid,sender,subject,date,fetched_at) VALUES(?,?,?,?,?,?,?,?)",
+    ).run(
+      "synthetic",
+      "synthetic@example.test",
+      "INBOX",
+      "2",
+      "Changed <changed@example.test>",
+      "New header",
+      "Tue, 02 Jun 2026 00:00:00 +0000",
+      "now",
+    );
     expect(reviewProgress("session-test", "headers", 1, 1).messages[0]).toMatchObject({
       sender: "Synthetic <sender@example.test>",
       subject: "Snapshot 2",
+      date: "Mon, 01 Jun 2026 00:00:00 +0000",
     });
     expect(() => reviewProgress("another-session", "headers")).toThrow("approval");
   });

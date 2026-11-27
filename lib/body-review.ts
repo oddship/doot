@@ -8,6 +8,7 @@ type Item = BodyRef & {
   folder: string;
   subject?: string;
   sender?: string;
+  date?: string;
   total?: number;
   initialRead?: boolean;
   ranges: [number, number][];
@@ -65,6 +66,7 @@ export function createApprovedBodyReview(sessionId: string, id: string) {
       uid: String(ref.uid),
       subject: ref.subject,
       sender: ref.sender,
+      date: typeof ref.date === "string" ? ref.date : undefined,
       ranges: [],
     };
   });
@@ -117,6 +119,7 @@ function progress(review: Review, offset = 0, limit = 20, filter: ReviewProgress
       uid: item.uid,
       sender: item.sender,
       subject: item.subject,
+      ...(item.date !== undefined ? { date: item.date } : {}),
       initial_read: Boolean(item.initialRead),
       fully_read: complete(item),
       body_chars_total: item.total ?? null,

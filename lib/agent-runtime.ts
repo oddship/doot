@@ -442,7 +442,7 @@ export function toolsFor(state: Active): any[] {
       name: "email_review_progress",
       label: "Inspect saved review progress",
       description:
-        "Read authoritative counts and per-message decisions for an approved review. Use filter=supplied_undecided to recover exact references whose excerpts were supplied but have no judgment, anywhere in a large review. filter=undecided also includes unread messages. Offset, next_offset and filtered_total refer to the filtered list; total and disposition/coverage counters always cover the whole review. Includes saved sender/subject headers so exact-scope summaries can group ledger rows without reconstructing mappings or querying fresh mail. Reads no bodies and never includes future matches.",
+        "Read authoritative counts and per-message decisions for an approved review. Use filter=supplied_undecided to recover exact references whose excerpts were supplied but have no judgment, anywhere in a large review. filter=undecided also includes unread messages. Offset, next_offset and filtered_total refer to the filtered list; total and disposition/coverage counters always cover the whole review. Includes saved sender/subject/date headers so exact-scope summaries can group and time-order ledger rows without reconstructing mappings or querying fresh mail. Dates are optional in older snapshots. Reads no bodies and never includes future matches.",
       parameters: objectSchema({
         review_id: stringSchema,
         offset: { type: "integer", minimum: 0 },
