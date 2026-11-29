@@ -6,6 +6,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const fake = vi.hoisted(() => ({
   mode: "success",
+  imap: false,
   source: new Set<number>(),
   seen: false,
   clients: [] as any[],
@@ -21,7 +22,7 @@ vi.mock("imapflow", () => ({
     close = vi.fn();
     mailboxOpen = vi.fn(async (folder: string) => {
       this.folder = folder;
-      this.mailbox = { uidValidity: folder === "project" || folder === "Canonical Mail" ? 77n : 7n };
+      this.mailbox = { uidValidity: ["project", "Canonical Mail", "Trash"].includes(folder) ? 77n : 7n };
       return this.mailbox;
     });
     getMailboxLock = vi.fn(async (folder: string) => {
@@ -29,12 +30,13 @@ vi.mock("imapflow", () => ({
       return { release: vi.fn() };
     });
     fetchAll = vi.fn(async (uids: number[]) => {
-      if (this.folder === "project" || this.folder === "Canonical Mail") {
+      if (["project", "Canonical Mail", "Trash"].includes(this.folder)) {
         if (fake.mode === "missing") return [];
         return uids.map((uid) => ({
           uid,
           emailId: fake.mode === "identity" ? "wrong" : `stable-${uid - 100}`,
           flags: new Set(fake.seen || fake.mode === "seen" ? ["\\Seen"] : []),
+          envelope: { messageId: fake.mode === "identity" ? "wrong" : `<message-${uid - 100}@example.test>` },
         }));
       }
       return uids
@@ -43,6 +45,7 @@ vi.mock("imapflow", () => ({
           uid,
           emailId: `stable-${uid}`,
           flags: new Set(fake.seen ? ["\\Seen"] : []),
+          envelope: { messageId: `<message-${uid}@example.test>` },
         }));
     });
     messageMove = vi.fn(async (uid: number) => {
@@ -55,8 +58,24 @@ vi.mock("imapflow", () => ({
       return true;
     });
     messageFlagsRemove = vi.fn(async () => true);
-    list = vi.fn(async () => [{ path: "Canonical Mail", specialUse: "\\All" }]);
+    search = vi.fn(async () => (fake.mode === "missing" ? [] : [101]));
+    messageDelete = vi.fn(async () => {
+      throw new Error("Expunge must never be called");
+    });
+    list = vi.fn(async () => [
+      { path: "Canonical Mail", specialUse: "\\All", flags: new Set<string>() },
+      ...(fake.mode === "no-trash"
+        ? []
+        : [
+            {
+              path: "Trash",
+              specialUse: "\\Trash",
+              flags: new Set(fake.mode === "no-select-trash" ? ["\\Noselect"] : []),
+            },
+          ]),
+    ]);
     constructor() {
+      if (fake.imap) this.capabilities.delete("X-GM-EXT-1");
       if (fake.mode === "no-move") this.capabilities.delete("MOVE");
       fake.clients.push(this);
     }
@@ -66,7 +85,7 @@ vi.mock("imapflow", () => ({
 const directory = mkdtempSync(path.join(tmpdir(), "doot-gmail-move-"));
 process.env.DOOT_DATABASE_PATH = path.join(directory, "cache.sqlite3");
 const { db } = await import("@/lib/database");
-const { applyMailboxActions, createMailboxActionSession } = await import("@/lib/imap");
+const { applyMailboxActions, createMailboxActionSession, verifyTrashReferences } = await import("@/lib/imap");
 db.prepare("INSERT INTO email_accounts(name,host,username,password,created_at,updated_at) VALUES(?,?,?,?,?,?)").run(
   "demo",
   "imap.gmail.com",
@@ -79,6 +98,8 @@ db.prepare("INSERT INTO email_accounts(name,host,username,password,created_at,up
 beforeEach(() => {
   db.exec("DELETE FROM messages; DELETE FROM sync_state; DELETE FROM imap_folders;");
   fake.mode = "success";
+  fake.imap = false;
+  db.prepare("UPDATE email_accounts SET host='imap.gmail.com' WHERE name='demo'").run();
   fake.source = new Set([1, 2]);
   fake.seen = false;
   fake.clients.length = 0;
@@ -186,5 +207,83 @@ describe("verified Gmail moves", () => {
       expect.objectContaining({ useLabels: true }),
     );
     expect(db.prepare("SELECT present FROM messages WHERE uid='1'").get()).toEqual({ present: 1 });
+  });
+});
+
+describe.each([false, true])("Trash moves (IMAP=%s)", (imap) => {
+  beforeEach(() => {
+    fake.imap = imap;
+    if (imap) db.prepare("UPDATE email_accounts SET host='mail.example.test' WHERE name='demo'").run();
+  });
+  it("moves into discovered Trash and verifies identity and unread state without expunging", async () => {
+    const result = await applyMailboxActions(["delete"], [item()]);
+    expect(result.status).toBe("applied");
+    expect(result.results[0]).toMatchObject({
+      destination_folder: "Trash",
+      destination_verified: true,
+      source_absence_verified: true,
+      unread_state_verified: true,
+    });
+    expect(fake.clients[0].messageMove).toHaveBeenCalledWith(1, "Trash", { uid: true });
+    expect(fake.clients[0].messageDelete).not.toHaveBeenCalled();
+    expect(fake.clients[0].fetchAll.mock.calls.every((call: any[]) => !call[1]?.source)).toBe(true);
+  });
+  it.each(["no-trash", "no-select-trash", "no-move", "noop", "missing", "identity", "seen", "mapping", "reject"])(
+    "does not report safe Trash completion for %s",
+    async (mode) => {
+      fake.mode = mode;
+      const result = await applyMailboxActions(["delete"], [item()]);
+      expect(result.status).toBe("partial_failure");
+      expect(fake.clients[0].messageDelete).not.toHaveBeenCalled();
+      expect(db.prepare("SELECT present FROM messages WHERE uid='1'").get()).toEqual({ present: 1 });
+      if (["no-trash", "no-select-trash", "no-move"].includes(mode))
+        expect(fake.clients[0].messageMove).not.toHaveBeenCalled();
+    },
+  );
+  it("refuses permanent deletion from Trash", async () => {
+    db.prepare("UPDATE messages SET folder='Trash'").run();
+    const result = await applyMailboxActions(["delete"], [{ ...item("1", "Trash"), uid_validity: "77" }]);
+    expect(result.status).toBe("partial_failure");
+    expect(fake.clients[0].messageMove).not.toHaveBeenCalled();
+    expect(fake.clients[0].messageDelete).not.toHaveBeenCalled();
+  });
+});
+
+describe("read-only live Trash reconciliation", () => {
+  beforeEach(() => {
+    db.prepare("UPDATE messages SET provider_id='stable-'||uid").run();
+  });
+  it("finds a previously moved message by stable identity without repeating the write", async () => {
+    fake.source.delete(1);
+    const result = await verifyTrashReferences([item()]);
+    expect(result.messages[0]).toMatchObject({
+      source_state: "absent",
+      trash_state: "present",
+      unread_state_verified: true,
+    });
+    const client = fake.clients[0];
+    expect(client.search).toHaveBeenCalledWith({ emailId: "stable-1" }, { uid: true });
+    expect(client.messageMove).not.toHaveBeenCalled();
+    expect(client.messageDelete).not.toHaveBeenCalled();
+    expect(client.messageFlagsAdd).not.toHaveBeenCalled();
+    expect(client.fetchAll.mock.calls.every((call: any[]) => !call[1]?.source)).toBe(true);
+    expect(client.mailboxOpen.mock.calls.every((call: any[]) => call[1]?.readOnly)).toBe(true);
+  });
+  it.each(["missing", "identity"])("does not mistake %s destination evidence for presence", async (mode) => {
+    fake.mode = mode;
+    const result = await verifyTrashReferences([item()]);
+    expect(result.messages[0].trash_state).toBe(mode === "missing" ? "absent" : "unknown");
+  });
+  it("reports unknown when UID validity changed, without searching a potentially different identity", async () => {
+    const result = await verifyTrashReferences([{ ...item(), uid_validity: "old" }]);
+    expect(result.messages[0]).toMatchObject({ source_state: "unknown", trash_state: "unknown" });
+    expect(fake.clients[0].search).not.toHaveBeenCalled();
+  });
+  it("never drops an unsupported identity filter into an unbounded search", async () => {
+    fake.imap = true;
+    db.prepare("UPDATE email_accounts SET host='mail.example.test' WHERE name='demo'").run();
+    const result = await verifyTrashReferences([item()]);
+    expect(result.messages[0]).toMatchObject({ source_state: "present", trash_state: "unknown" });
+    expect(fake.clients[0].search).not.toHaveBeenCalled();
   });
 });

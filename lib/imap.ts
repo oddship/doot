@@ -1040,11 +1040,65 @@ async function specialMailbox(client: ImapFlow, specialUse: string, fallback: st
   return listed.find((mailbox) => mailbox.specialUse === specialUse)?.path || fallback;
 }
 
+async function trashMailbox(client: ImapFlow, provider: string) {
+  const listed = await client.list();
+  const fallback = provider === "gmail" ? "[Gmail]/Trash" : "Trash";
+  const trash =
+    listed.find((mailbox) => mailbox.specialUse === "\\Trash") ||
+    listed.find((mailbox) => mailbox.path.toLowerCase() === fallback.toLowerCase());
+  if (!trash || [...trash.flags].some((flag) => ["\\noselect", "\\nonexistent"].includes(flag.toLowerCase())))
+    throw new Error("No selectable Trash mailbox was discovered; permanent deletion is not supported");
+  return trash.path;
+}
+
 function requireApplied(value: unknown, operation: string) {
   if (value === false)
     throw new Error(
       `${operation} was not confirmed by the IMAP server; outcome may be unknown. Review before retrying`,
     );
+}
+
+export async function verifyTrashReferences(
+  items: Array<{ account: string; uid: string; source_folder: string; uid_validity?: string }>,
+) {
+  if (!items.length || items.length > 10) throw new Error("Trash verification requires 1–10 exact references");
+  const results = [];
+  for (const item of items) {
+    const account = accountByName(item.account);
+    if (!account) throw new Error("unknown account");
+    const cached = db
+      .prepare("SELECT provider_id,unread FROM messages WHERE account=? AND folder=? AND uid=?")
+      .get(item.account, item.source_folder, item.uid) as { provider_id: string; unread: number } | undefined;
+    const result = await withClient(account, async (client) => {
+      const source = await client.mailboxOpen(item.source_folder, { readOnly: true });
+      if (!item.uid_validity || String(source.uidValidity) !== item.uid_validity)
+        return { source_state: "unknown", trash_state: "unknown", reason: "Source UID validity is unverified" };
+      const found = await client.fetchAll([Number(item.uid)], { uid: true }, { uid: true });
+      const source_state = found.some((message) => message.uid === Number(item.uid)) ? "present" : "absent";
+      if (!cached?.provider_id || !(client.capabilities.has("OBJECTID") || client.capabilities.has("X-GM-EXT-1")))
+        return { source_state, trash_state: "unknown", reason: "No searchable stable message identity" };
+      const trash = await trashMailbox(client, providerForConnection(client.capabilities, account.host));
+      await client.mailboxOpen(trash, { readOnly: true });
+      const matches = await client.search({ emailId: cached.provider_id }, { uid: true });
+      const copies =
+        Array.isArray(matches) && matches.length
+          ? await client.fetchAll(matches, { uid: true, flags: true }, { uid: true })
+          : [];
+      const verified = copies.filter((message) => message.emailId === cached.provider_id);
+      return {
+        source_state,
+        trash_state: verified.length ? "present" : Array.isArray(matches) && !matches.length ? "absent" : "unknown",
+        trash_folder: trash,
+        destination_uids: verified.map((message) => String(message.uid)),
+        unread_state_verified:
+          verified.length && verified.every((message) => message.flags instanceof Set)
+            ? verified.every((message) => message.flags?.has("\\Seen") === !cached.unread)
+            : null,
+      };
+    });
+    results.push({ account: item.account, source_folder: item.source_folder, uid: item.uid, ...result });
+  }
+  return { live: true, read_only: true, checked_at: now(), checked: results.length, messages: results };
 }
 
 export async function applyMailboxAction(
@@ -1102,19 +1156,22 @@ export async function applyMailboxAction(
           accountItems.map((item) => Number(item.uid)),
           {
             uid: true,
-            ...(provider === "gmail" && (action === "move" || action === "archive") ? { flags: true } : {}),
+            ...((provider === "gmail" && (action === "move" || action === "archive")) || action === "delete"
+              ? { flags: true }
+              : {}),
+            ...(provider !== "gmail" && action === "delete" ? { envelope: true } : {}),
           },
           { uid: true },
         );
         const found = new Set(sourceMetadata.map((item) => String(item.uid)));
         if (accountItems.some((item) => !found.has(item.uid)))
           throw new Error("A proposed message is no longer in its source folder; recreate the proposal");
-        const verifiedGmailMove = async (item: (typeof items)[number], destinationFolder: string) => {
+        const verifiedMove = async (item: (typeof items)[number], destinationFolder: string) => {
           if (!client.capabilities.has("MOVE"))
-            throw new Error("Verified Gmail filing requires native MOVE; no copy/delete fallback was attempted");
+            throw new Error("Verified mailbox filing requires native MOVE; no copy/delete fallback was attempted");
           const before = sourceMetadata.find((message) => String(message.uid) === item.uid);
-          if (!(before?.flags instanceof Set) || !before.emailId)
-            throw new Error("Cannot verify Gmail move without source identity and flags");
+          if (!(before?.flags instanceof Set) || (provider === "gmail" ? !before.emailId : !before.envelope?.messageId))
+            throw new Error("Cannot verify move without source identity and flags");
           const moved = await client.messageMove(Number(item.uid), destinationFolder, { uid: true });
           requireApplied(moved, "move");
           const remaining = await client.fetchAll([Number(item.uid)], { uid: true }, { uid: true });
@@ -1128,9 +1185,19 @@ export async function applyMailboxAction(
           const destination = await client.mailboxOpen(destinationFolder, { readOnly: true });
           if (String(destination.uidValidity) !== String(moved.uidValidity))
             throw new Error("Move destination identity changed; outcome may be unknown. Reconcile before retrying");
-          const copies = await client.fetchAll([destinationUid], { uid: true, flags: true }, { uid: true });
+          const copies = await client.fetchAll(
+            [destinationUid],
+            { uid: true, flags: true, ...(provider !== "gmail" ? { envelope: true } : {}) },
+            { uid: true },
+          );
           const copy = copies.find((message) => message.uid === destinationUid);
-          if (!copy || copy.emailId !== before.emailId || !(copy.flags instanceof Set))
+          if (
+            !copy ||
+            (provider === "gmail"
+              ? copy.emailId !== before.emailId
+              : copy.envelope?.messageId !== before.envelope?.messageId) ||
+            !(copy.flags instanceof Set)
+          )
             throw new Error(
               "Moved message not verified at destination; outcome may be unknown. Reconcile before retrying",
             );
@@ -1173,7 +1240,7 @@ export async function applyMailboxAction(
           if (provider === "gmail" && sourceFolder.toUpperCase() === "INBOX") {
             const destinationFolder = await specialMailbox(client, "\\All", "[Gmail]/All Mail");
             for (const item of accountItems) {
-              const verification = await verifiedGmailMove(item, destinationFolder);
+              const verification = await verifiedMove(item, destinationFolder);
               results.push({
                 account: accountName,
                 uid: item.uid,
@@ -1204,22 +1271,21 @@ export async function applyMailboxAction(
               })),
             );
         } else if (action === "delete") {
-          const uids = accountItems.map((item) => Number(item.uid));
-          if (provider === "gmail")
-            requireApplied(
-              await client.messageMove(uids, await specialMailbox(client, "\\Trash", "[Gmail]/Trash"), { uid: true }),
-              "delete",
-            );
-          else requireApplied(await client.messageDelete(uids, { uid: true }), "delete");
-          results.push(
-            ...accountItems.map((item) => ({
+          const trash = await trashMailbox(client, provider);
+          if (trash === sourceFolder)
+            throw new Error("Message is already in Trash; permanent deletion is not supported");
+          for (const item of accountItems) {
+            const verification = await verifiedMove(item, trash);
+            results.push({
               account: accountName,
               uid: item.uid,
               source_folder: sourceFolder,
+              destination_folder: trash,
               cache_hidden: true,
               ok: true,
-            })),
-          );
+              ...verification,
+            });
+          }
         } else {
           for (const item of accountItems) {
             if (!item.folder || !/^[\w .@+\-/]{1,100}$/.test(item.folder)) {
@@ -1228,7 +1294,7 @@ export async function applyMailboxAction(
             }
             let verification = {};
             if (provider === "gmail" && !sourceIsAllMail) {
-              verification = await verifiedGmailMove(item, item.folder);
+              verification = await verifiedMove(item, item.folder);
             } else if (provider === "gmail") {
               requireApplied(
                 await client.messageFlagsAdd(Number(item.uid), [item.folder], {

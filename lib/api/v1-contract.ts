@@ -151,6 +151,15 @@ export const V1_OPERATIONS: ApiOperation[] = [
     "Compare exact proposal references with cache and execution receipts; never claims live Trash verification",
     { custom: "verification", query: z.object(page).strict() },
   ),
+  op(
+    "GET",
+    "proposals/{id}/trash-verification",
+    "Read-only live Trash lookup for exact delete-proposal references using stable message identity",
+    {
+      custom: "trash_verification",
+      query: z.object({ offset: integer(Number.MAX_SAFE_INTEGER).optional(), limit: integer(10).optional() }).strict(),
+    },
+  ),
   op("GET", "jobs", "List durable background jobs"),
   op("GET", "jobs/{jobId}", "Read job status and saved step receipts", { response: "JobEnvelope" }),
   op("POST", "agent/turns", "Submit an asynchronous Doot chat turn with a stable commandId", {

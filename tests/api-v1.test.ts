@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-const fake = vi.hoisted(() => ({ run: vi.fn(), apply: vi.fn(), read: vi.fn(), sync: vi.fn() }));
+const fake = vi.hoisted(() => ({ run: vi.fn(), apply: vi.fn(), read: vi.fn(), sync: vi.fn(), verifyTrash: vi.fn() }));
 vi.mock("@/lib/agent-runtime", () => ({
   runAgent: fake.run,
   cancelAgent: vi.fn(),
@@ -25,6 +25,7 @@ vi.mock("@/lib/imap", () => ({
   discoverAccountFolders: vi.fn(),
   testAccount: vi.fn(),
   warmMessageReader: vi.fn(),
+  verifyTrashReferences: fake.verifyTrash,
 }));
 const directory = mkdtempSync(path.join(tmpdir(), "doot-api-v1-"));
 const previousPath = process.env.DOOT_DATABASE_PATH;
@@ -73,6 +74,7 @@ beforeEach(async () => {
   }));
   fake.read.mockReset();
   fake.sync.mockReset().mockResolvedValue({ synced: 0 });
+  fake.verifyTrash.mockReset().mockResolvedValue({ live: true, read_only: true, checked: 1, messages: [] });
 });
 afterAll(async () => {
   await kickBackgroundJobs();
@@ -240,6 +242,29 @@ describe("browser-free workflow", () => {
     expect(db.prepare("SELECT count(*) count FROM actions").get()).toEqual({ count: 0 });
     expect(fake.read).not.toHaveBeenCalled();
     expect(fake.apply).not.toHaveBeenCalled();
+  });
+  it("scopes live Trash lookup to a bounded page of the saved delete proposal without approving it", async () => {
+    message();
+    message("2");
+    const prepared = await api("POST", "/proposals", {
+      action: "delete",
+      items: ["1", "2"].map((uid) => ({ account: "demo", source_folder: "INBOX", uid })),
+    });
+    const id = prepared.data.id;
+    const checked = await api("GET", `/proposals/${id}/trash-verification?offset=1&limit=1`);
+    expect(checked.status).toBe(200);
+    expect(fake.verifyTrash).toHaveBeenCalledWith([{ account: "demo", source_folder: "INBOX", uid: "2" }]);
+    expect(fake.apply).not.toHaveBeenCalled();
+    expect((await api("GET", `/proposals/${id}`)).data.proposal.status).toBe("proposed");
+    expect((await api("GET", `/proposals/${id}/trash-verification?offset=2`)).status).toBe(400);
+    expect((await api("GET", `/proposals/${id}/trash-verification?limit=11`)).status).toBe(400);
+    expect((await api("GET", `/proposals/${id}/trash-verification?uid=unapproved`)).status).toBe(400);
+    const archive = await api("POST", "/proposals", {
+      action: "archive",
+      items: [{ account: "demo", source_folder: "INBOX", uid: "1" }],
+    });
+    expect((await api("GET", `/proposals/${archive.data.id}/trash-verification`)).status).toBe(400);
+    expect(fake.verifyTrash).toHaveBeenCalledTimes(1);
   });
   it("creates an exact proposal, confirms it once, and labels cached verification honestly", async () => {
     message();

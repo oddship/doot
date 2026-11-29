@@ -151,6 +151,22 @@ async function customOperation(kind: string, params: Record<string, string>, url
       return state.proposals(url);
     case "verification":
       return state.proposalVerification(Number(params.id), url);
+    case "trash_verification": {
+      const { store } = await import("@/lib/store");
+      const { verifyTrashReferences } = await import("@/lib/imap");
+      const proposal = await store<any>(["action-get", params.id]);
+      if (proposal.action !== "delete") throw new RouteError("Trash verification requires a delete proposal", 400);
+      const offset = Number(url.searchParams.get("offset") || 0);
+      const limit = Number(url.searchParams.get("limit") || 1);
+      const selected = proposal.items.slice(offset, offset + limit);
+      if (!selected.length) throw new RouteError("No proposal references in this page", 400);
+      return {
+        proposal_id: proposal.id,
+        total: proposal.items.length,
+        offset,
+        ...(await verifyTrashReferences(selected)),
+      };
+    }
     case "approve": {
       const { approveProposal } = await import("@/lib/background-jobs");
       const job = approveProposal(Number(params.id));

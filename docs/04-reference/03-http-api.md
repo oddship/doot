@@ -154,9 +154,19 @@ those limits machine-readable. A sync timestamp can still describe a bounded
 sync window. Inspect these limits rather than interpreting zero cached matches
 as proof of successful upstream deletion.
 
-For Gmail the existing delete implementation moves to Trash. Other IMAP providers
-retain their existing delete semantics; this API does not add permanent-expunge
-authorization. Review the account/provider behavior before confirming deletion.
+Delete means a verified native MOVE into a discovered selectable Trash mailbox
+for every provider. Doot refuses missing destinations, missing stable identity,
+unsupported native MOVE, and deletion from Trash itself; it never falls back to
+permanent expunge. Standard IMAP destinations are checked using Message-ID and
+the MOVE UID mapping; Gmail uses its stable message identity. Both preserve unread state.
+
+`GET /proposals/{id}/trash-verification?offset=0&limit=1` performs a read-only live
+check of 1–10 exact references from a saved delete proposal. It compares source
+UID validity and searches the actual Trash mailbox by stable provider identity
+(Gmail or OBJECTID), without fetching bodies or repeating writes. Unsupported
+identity lookup returns unknown, not absence. Counts and findings describe only
+the selected page; this endpoint cannot recover expunged messages or certify
+old operations that lack a searchable identity.
 
 ## Other resources
 
