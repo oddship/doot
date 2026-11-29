@@ -192,6 +192,10 @@ async function customOperation(kind: string, params: Record<string, string>, url
         ...(await verifyTrashReferences(selected)),
       };
     }
+    case "dismiss_proposal": {
+      const { dismissMailboxProposal } = await import("@/lib/proposals");
+      return dismissMailboxProposal(Number(params.id));
+    }
     case "approve": {
       const { approveProposal } = await import("@/lib/background-jobs");
       const job = approveProposal(Number(params.id));

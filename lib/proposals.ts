@@ -3,6 +3,16 @@ import { normalizeMailActions } from "@/lib/mail-actions";
 import { proposalItemLimit } from "@/lib/proposal-limits";
 import { knownMoveDestination } from "@/lib/rules";
 
+export function dismissMailboxProposal(id: number) {
+  const updated = db.prepare("UPDATE actions SET status='dismissed' WHERE id=? AND status='proposed'").run(id);
+  if (!updated.changes) {
+    const row = db.prepare("SELECT status FROM actions WHERE id=?").get(id) as { status: string } | undefined;
+    if (!row) throw new Error("Proposal not found");
+    if (row.status !== "dismissed") throw new Error("action is missing or not pending");
+  }
+  return { proposal_id: id, status: "dismissed" };
+}
+
 export function createMailboxProposal(input: {
   action: string;
   items: any[];

@@ -140,6 +140,11 @@ export const V1_OPERATIONS: ApiOperation[] = [
     status: 201,
   }),
   op("GET", "proposals/{id}", "Read an exact proposal and its saved scope", { response: "ProposalEnvelope" }),
+  op("POST", "proposals/{id}/dismiss", "Dismiss an unapplied proposal without modifying mail", {
+    custom: "dismiss_proposal",
+    body: confirm,
+    confirmed: true,
+  }),
   op("POST", "proposals/{id}/approve", "Explicitly confirm a proposal; repeated approval returns its existing job", {
     custom: "approve",
     body: confirm,

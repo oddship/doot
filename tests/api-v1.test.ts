@@ -304,6 +304,25 @@ describe("browser-free workflow", () => {
     expect((await api("POST", "/tagging/runs", { commandId: "bad", options: { maxQuestions: 0 } })).status).toBe(400);
     expect(fake.apply).not.toHaveBeenCalled();
   });
+  it("dismisses only unapplied proposals idempotently without touching mail", async () => {
+    message();
+    const prepared = await api("POST", "/proposals", {
+      action: "delete",
+      items: [{ account: "demo", source_folder: "INBOX", uid: "1" }],
+    });
+    const id = prepared.data.id;
+    expect((await api("POST", `/proposals/${id}/dismiss`, {})).status).toBe(400);
+    expect((await api("POST", `/proposals/${id}/dismiss`, { confirm: true })).data.status).toBe("dismissed");
+    expect((await api("POST", `/proposals/${id}/dismiss`, { confirm: true })).status).toBe(200);
+    expect((await api("POST", `/proposals/${id}/approve`, { confirm: true })).status).toBe(409);
+    expect((await api("GET", `/proposals/${id}`)).data.proposal.items).toHaveLength(1);
+    for (const status of ["queued", "running", "applied", "partial", "error"]) {
+      db.prepare("UPDATE actions SET status=? WHERE id=?").run(status, id);
+      expect((await api("POST", `/proposals/${id}/dismiss`, { confirm: true })).status).toBe(409);
+    }
+    expect(fake.apply).not.toHaveBeenCalled();
+    expect((await api("POST", "/proposals/999999/dismiss", { confirm: true })).status).toBe(404);
+  });
   it("creates an exact proposal, confirms it once, and labels cached verification honestly", async () => {
     message();
     message("2");
