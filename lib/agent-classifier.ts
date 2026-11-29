@@ -34,6 +34,7 @@ export async function createClassifierRegistry(
   budget: ClassifierBudget,
   goCredential?: AgentCredential,
   audit?: (entry: unknown) => void,
+  limits: typeof CLASSIFIER_LIMITS = CLASSIFIER_LIMITS,
 ) {
   const available = await availableClassifiers(runtime, goCredential);
   const explicit = Boolean(preference.classifier_provider || preference.classifier_model);
@@ -79,20 +80,26 @@ export async function createClassifierRegistry(
         throw new Error("Use the configured classification model");
       options.signal?.throwIfAborted();
       const questionCount = Object.keys(context.questions).length;
-      if (questionCount < 1 || questionCount > CLASSIFIER_LIMITS.questions)
-        throw new Error("Ask between one and twelve classifier questions per call");
+      if (questionCount < 1 || questionCount > limits.questions)
+        throw new Error(
+          limits.questions === 12
+            ? "Ask between one and twelve classifier questions per call"
+            : `Ask between one and ${limits.questions} classifier questions per call`,
+        );
       const inputChars = JSON.stringify(context).length;
-      if (inputChars > CLASSIFIER_LIMITS.inputChars)
-        throw new Error("Classifier input exceeds 32000 characters; split the evidence into smaller batches");
-      if (budget.calls >= CLASSIFIER_LIMITS.calls || budget.inputChars + inputChars > CLASSIFIER_LIMITS.runChars)
+      if (inputChars > limits.inputChars)
+        throw new Error(
+          `Classifier input exceeds ${limits.inputChars} characters; split the evidence into smaller batches`,
+        );
+      if (budget.calls >= limits.calls || budget.inputChars + inputChars > limits.runChars)
         throw new Error("Classification run budget exceeded");
-      if (budget.running >= CLASSIFIER_LIMITS.concurrent)
-        throw new Error("Classification permits at most four simultaneous calls");
+      if (budget.running >= limits.concurrent)
+        throw new Error(`Classification permits at most ${limits.concurrent} simultaneous calls`);
       // Reserve estimated input/output cost before requests race; reported usage replaces it.
       const inputBytes = Buffer.byteLength(JSON.stringify(context), "utf8");
       const reservedCost =
         (inputBytes * selected.cost.input + (inputBytes * 2 + questionCount * 512) * selected.cost.output) / 1_000_000;
-      if (budget.cost + reservedCost > CLASSIFIER_LIMITS.cost) throw new Error("Classification cost budget exceeded");
+      if (budget.cost + reservedCost > limits.cost) throw new Error("Classification cost budget exceeded");
       budget.calls++;
       budget.inputChars += inputChars;
       budget.cost += reservedCost;
@@ -106,7 +113,7 @@ export async function createClassifierRegistry(
           selected.provider === "opencode" && !native.some((entry) => entry.id === selected.id) ? goKey : undefined;
         const result = await runtime.classify(selected, context, {
           signal: options.signal,
-          timeoutMs: CLASSIFIER_LIMITS.timeoutMs,
+          timeoutMs: limits.timeoutMs,
           maxRetries: 0,
           ...(sharedKey ? { apiKey: sharedKey } : {}),
         });

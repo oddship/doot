@@ -25,8 +25,9 @@ describe("compact mobile navigation", () => {
       await act(async () => opener.click());
       const dialog = container.querySelector('[role="dialog"]')!;
       expect(dialog).not.toBeNull();
-      expect(dialog.querySelectorAll("a")).toHaveLength(6);
+      expect(dialog.querySelectorAll("a")).toHaveLength(7);
       expect(dialog.querySelector('[aria-current="page"]')?.textContent).toBe("Inbox");
+      expect(dialog.querySelector('a[href="/tags"]')?.textContent).toBe("Tags");
       await act(async () => dialog.querySelector<HTMLAnchorElement>('a[href="/drafts"]')!.click());
       expect(navigateClient).toHaveBeenCalledWith("/drafts");
       expect(container.querySelector('[role="dialog"]')).toBeNull();

@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { REVIEW_PROGRESS_FILTERS } from "@/lib/body-review-schema";
+import { tagDefinitionSchema } from "@/lib/tagging-questions";
+import { taggingOptionsSchema, taggingRunSchema } from "@/lib/tagging-schema";
 
 const object = z.object({}).catchall(z.unknown());
 const text = z.string().min(1).max(500);
@@ -160,6 +162,55 @@ export const V1_OPERATIONS: ApiOperation[] = [
       query: z.object({ offset: integer(Number.MAX_SAFE_INTEGER).optional(), limit: integer(10).optional() }).strict(),
     },
   ),
+  op("GET", "tagging/definitions", "List versioned tag questions and intent", { custom: "tag_definitions" }),
+  op("POST", "tagging/definitions", "Save a data-driven tag question set without reading or changing mail", {
+    custom: "tag_define",
+    body: z
+      .object({
+        id: z
+          .string()
+          .regex(/^[a-zA-Z0-9_.-]{1,100}$/)
+          .optional(),
+        definition: tagDefinitionSchema,
+      })
+      .strict(),
+  }),
+  op("GET", "tagging", "Read tag coverage, facets and current exact message references", {
+    custom: "tag_view",
+    query: z
+      .object({
+        account: text.optional(),
+        folder: text.optional(),
+        definitionId: text.optional(),
+        tag: text.optional(),
+        ...page,
+        limit: integer(100)
+          .refine((n) => Number(n) >= 1)
+          .optional(),
+      })
+      .strict(),
+  }),
+  op(
+    "POST",
+    "tagging/runs",
+    "Snapshot exact cached references and start read-only tagging; readBodies explicitly grants content access to this snapshot only",
+    { custom: "tag_start", body: taggingRunSchema, status: 202 },
+  ),
+  op("GET", "tagging/runs/{jobId}", "Read durable tagging progress and evidence coverage", { custom: "tag_job" }),
+  op("POST", "tagging/runs/{jobId}/resume", "Resume a cancelled or failed read-only tagging snapshot", {
+    custom: "tag_resume",
+    body: confirm,
+    status: 202,
+  }),
+  op("POST", "tagging/runs/{jobId}/cancel", "Cancel tagging without changing mailbox state", {
+    custom: "tag_cancel",
+    body: confirm,
+  }),
+  op("POST", "tagging/benchmark", "Benchmark shared-state questions on synthetic examples only", {
+    custom: "tag_benchmark",
+    body: z.object({ commandId: z.string().min(1).max(128), options: taggingOptionsSchema.optional() }).strict(),
+    status: 202,
+  }),
   op("GET", "jobs", "List durable background jobs"),
   op("GET", "jobs/{jobId}", "Read job status and saved step receipts", { response: "JobEnvelope" }),
   op("POST", "agent/turns", "Submit an asynchronous Doot chat turn with a stable commandId", {

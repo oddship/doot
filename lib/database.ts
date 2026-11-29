@@ -59,6 +59,21 @@ function openDatabase() {
       FOREIGN KEY(job_id) REFERENCES background_jobs(id) ON DELETE CASCADE);
     CREATE INDEX IF NOT EXISTS background_jobs_status ON background_jobs(status,created_at);
     CREATE INDEX IF NOT EXISTS background_jobs_history ON background_jobs(history_id,created_at DESC);
+    CREATE TABLE IF NOT EXISTS tag_question_sets (
+      id TEXT PRIMARY KEY, name TEXT NOT NULL, intent TEXT NOT NULL, version TEXT NOT NULL,
+      definition_json TEXT NOT NULL, updated_at TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS tag_results (
+      identity TEXT NOT NULL, definition_version TEXT NOT NULL, model_key TEXT NOT NULL,
+      account TEXT NOT NULL, folder TEXT NOT NULL, uid TEXT NOT NULL, uid_validity TEXT NOT NULL,
+      evidence_hash TEXT NOT NULL, evidence_json TEXT NOT NULL, answers_json TEXT NOT NULL,
+      tags_json TEXT NOT NULL, classified_at TEXT NOT NULL,
+      PRIMARY KEY(identity,definition_version,model_key));
+    CREATE TABLE IF NOT EXISTS tag_call_cache (
+      hash TEXT PRIMARY KEY, job_id TEXT NOT NULL, model_key TEXT NOT NULL,
+      answers_json TEXT NOT NULL, usage_json TEXT, question_count INTEGER NOT NULL,
+      input_chars INTEGER NOT NULL, duration_ms INTEGER NOT NULL, created_at TEXT NOT NULL);
+    CREATE INDEX IF NOT EXISTS tag_results_account ON tag_results(account,folder,uid);
+    CREATE INDEX IF NOT EXISTS tag_calls_job ON tag_call_cache(job_id);
     CREATE TABLE IF NOT EXISTS email_accounts (
       name TEXT PRIMARY KEY, host TEXT NOT NULL, username TEXT NOT NULL UNIQUE,
       password TEXT NOT NULL, port INTEGER NOT NULL DEFAULT 993,

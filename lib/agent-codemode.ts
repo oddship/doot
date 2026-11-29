@@ -11,6 +11,8 @@ export const CODEMODE_READ_TOOLS = new Set([
   "email_read_selected",
   "email_review_next",
   "email_review_progress",
+  "email_tagging_definitions",
+  "email_tagging_summary",
   "email_list_flows",
   "email_get_flow",
   "email_list_artifacts",

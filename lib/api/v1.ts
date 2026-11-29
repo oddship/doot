@@ -88,7 +88,9 @@ export async function handleVersionedApi(request: Request, path: string[], legac
     const missing = error instanceof Error && /(?:not found|unknown (?:account|rule))$/i.test(error.message);
     const conflict =
       error instanceof Error &&
-      /already has a saved (?:decision|turn)|mailbox changed|missing or not pending/i.test(error.message);
+      /already has a saved (?:decision|turn)|already used for different tagging|mailbox changed|missing or not pending/i.test(
+        error.message,
+      );
     return responseHeaders(
       errorResponse(error, error instanceof RouteError ? error.status : missing ? 404 : conflict ? 409 : 500),
     );
@@ -99,6 +101,29 @@ async function customOperation(kind: string, params: Record<string, string>, url
   const state = await import("@/lib/api/v1-state");
   const { db, json } = await import("@/lib/database");
   switch (kind) {
+    case "tag_definitions":
+      return { definitions: (await import("@/lib/tagging")).tagDefinitions() };
+    case "tag_define":
+      return (await import("@/lib/tagging")).saveTagDefinition(value.definition, value.id);
+    case "tag_view":
+      return (await import("@/lib/tagging")).tagView(
+        url.searchParams.get("account") || "all",
+        url.searchParams.get("folder") || "INBOX",
+        url.searchParams.get("definitionId") || "general",
+        url.searchParams.get("tag") || "",
+        Number(url.searchParams.get("offset") || 0),
+        Number(url.searchParams.get("limit") || 50),
+      );
+    case "tag_start":
+      return { job: (await import("@/lib/tagging")).startTagging(value) };
+    case "tag_job":
+      return { job: (await import("@/lib/tagging")).tagJob(params.jobId) };
+    case "tag_resume":
+      return { job: (await import("@/lib/tagging")).resumeTagging(params.jobId) };
+    case "tag_cancel":
+      return { job: (await import("@/lib/tagging")).cancelTagging(params.jobId) };
+    case "tag_benchmark":
+      return { job: (await import("@/lib/tagging")).benchmarkTagging(value.commandId, value.options) };
     case "account": {
       const { store } = await import("@/lib/store");
       const result = await store<any>(["accounts"]);

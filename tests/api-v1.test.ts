@@ -7,6 +7,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 const fake = vi.hoisted(() => ({ run: vi.fn(), apply: vi.fn(), read: vi.fn(), sync: vi.fn(), verifyTrash: vi.fn() }));
 vi.mock("@/lib/agent-runtime", () => ({
   runAgent: fake.run,
+  getAgentModelRuntime: async () => ({ getAvailableOfType: async () => [], getModelsOfType: () => [] }),
   cancelAgent: vi.fn(),
   listClassifierModels: vi.fn(),
   listModels: vi.fn(),
@@ -265,6 +266,43 @@ describe("browser-free workflow", () => {
     });
     expect((await api("GET", `/proposals/${archive.data.id}/trash-verification`)).status).toBe(400);
     expect(fake.verifyTrash).toHaveBeenCalledTimes(1);
+  });
+  it("validates generic question sets and snapshots read-only tagging without implicit body consent", async () => {
+    message();
+    db.prepare("INSERT INTO sync_state(account,folder,uid_validity) VALUES('demo','INBOX','7')").run();
+    const set = await api("POST", "/tagging/definitions", {
+      id: "custom",
+      definition: {
+        name: "User intent",
+        intent: "Find direct requests for this user",
+        questions: [
+          {
+            id: "request",
+            tag: "request",
+            type: "choice",
+            instructions: "Is there a request to the recipient?",
+            criteria: { yes: "Direct request", unknown: "Insufficient evidence" },
+          },
+        ],
+      },
+    });
+    expect(set.status).toBe(200);
+    expect((await api("GET", "/tagging/definitions")).data.definitions.some((x: any) => x.id === "custom")).toBe(true);
+    const started = await api("POST", "/tagging/runs", { commandId: "tag-test", definitionId: "custom" });
+    expect(started.status).toBe(202);
+    const payload = JSON.parse(
+      (db.prepare("SELECT payload_json FROM background_jobs WHERE id=?").get(started.data.job.id) as any).payload_json,
+    );
+    expect(payload.readBodies).toBe(false);
+    expect(payload.scope.count).toBe(1);
+    message("2");
+    const inputs = db
+      .prepare("SELECT input_json FROM background_steps WHERE job_id=?")
+      .all(started.data.job.id) as any[];
+    expect(inputs.flatMap((r) => JSON.parse(r.input_json).refs).map((r: any) => r.uid)).toEqual(["1"]);
+    expect((await api("POST", "/tagging/runs", { commandId: "wrong", readBodies: "true" })).status).toBe(400);
+    expect((await api("POST", "/tagging/runs", { commandId: "bad", options: { maxQuestions: 0 } })).status).toBe(400);
+    expect(fake.apply).not.toHaveBeenCalled();
   });
   it("creates an exact proposal, confirms it once, and labels cached verification honestly", async () => {
     message();

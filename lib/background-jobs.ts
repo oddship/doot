@@ -89,7 +89,7 @@ export function enqueueBackgroundJob(kind: string, dedupeKey: string, payload: a
         kind === "agent"
           ? payload.sessionId
           : startHistory({
-              kind: kind === "sync" ? "job" : kind === "schedule" ? "schedule" : "action",
+              kind: ["sync", "tagging"].includes(kind) ? "job" : kind === "schedule" ? "schedule" : "action",
               title,
               status: "running",
               event_type: "background_job_approved",
@@ -313,7 +313,7 @@ export function recoverBackgroundJobs() {
     .prepare("SELECT id,kind FROM background_jobs WHERE status='running' AND owner<>?")
     .all(owner) as any[];
   for (const { id, kind } of rows) {
-    if (["sync", "schedule", "agent"].includes(kind)) {
+    if (["sync", "schedule", "agent", "tagging"].includes(kind)) {
       db.transaction(() => {
         db.prepare("UPDATE background_steps SET status='queued' WHERE job_id=? AND status='running'").run(id);
         db.prepare("UPDATE background_jobs SET status='queued',owner=NULL WHERE id=?").run(id);
@@ -346,6 +346,23 @@ async function executeJob(id: string) {
   const steps = db.prepare("SELECT * FROM background_steps WHERE job_id=? ORDER BY position").all(id) as any[];
   const mailboxSession = row.kind === "mailbox" ? createMailboxActionSession() : undefined;
   try {
+    if (row.kind === "tagging") {
+      try {
+        const { executeTaggingWave } = await import("@/lib/tagging");
+        const outcome = await executeTaggingWave(id, steps, json<any>(row.payload_json, {}));
+        if (outcome.cancelled) return;
+        if (outcome.complete) finishJob(id, "complete", { steps: getBackgroundJob(id).steps });
+        else
+          db.prepare(
+            "UPDATE background_jobs SET status='queued',updated_at=?,owner=NULL WHERE id=? AND status='running'",
+          ).run(now(), id);
+        notify("tags");
+        notify();
+      } catch (error) {
+        finishJob(id, "error", { steps: getBackgroundJob(id).steps }, String((error as Error).message));
+      }
+      return;
+    }
     for (const step of steps) {
       if (step.status === "complete") continue;
       const claim = db
@@ -472,7 +489,9 @@ export function kickBackgroundJobs() {
     .then(async () => {
       for (;;) {
         const next = db
-          .prepare("SELECT id FROM background_jobs WHERE status='queued' ORDER BY created_at LIMIT 1")
+          .prepare(
+            "SELECT id FROM background_jobs WHERE status='queued' ORDER BY CASE WHEN kind='tagging' THEN 1 ELSE 0 END,created_at LIMIT 1",
+          )
           .get() as any;
         if (!next) break;
         await executeJob(next.id);

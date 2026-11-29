@@ -8,6 +8,7 @@ import { navigateClient } from "@/lib/client-navigation";
 export const navigationItems = [
   { href: "/", label: "Workspace", matches: (path: string) => path === "/" },
   { href: "/inbox", label: "Inbox", matches: (path: string) => path.startsWith("/inbox") },
+  { href: "/tags", label: "Tags", matches: (path: string) => path.startsWith("/tags") },
   { href: "/drafts", label: "Drafts", matches: (path: string) => path.startsWith("/drafts") },
   { href: "/flows", label: "Flows", matches: (path: string) => path.startsWith("/flows") || path.startsWith("/rules") },
   { href: "/history", label: "History", matches: (path: string) => path.startsWith("/history") },
